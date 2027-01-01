@@ -1,0 +1,64 @@
+name: 2 - Release (register and deploy)
+
+on:
+  push:
+    tags: ["v*"]                       # only for version tags such as v1.0.0
+
+permissions:
+  contents: write                      # needed to create a release
+  packages: write                      # needed to store the Docker image
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the packages
+        run: pip install -r requirements.txt
+
+      - name: Train, test and check
+        run: |
+          python src/train.py
+          pytest
+          python src/check_quality.py
+
+      - name: Build the Docker image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"         # ,, = small letters
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" .
+
+      - name: Start the service and ask one question
+        run: |
+          docker run -d --name demo -p 8000:8000 "$IMAGE:$GITHUB_REF_NAME"
+          curl --retry 10 --retry-delay 2 --retry-all-errors --fail http://localhost:8000/health
+          curl --fail -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"age": 29, "fare": 80, "pclass": 1, "sex": "female"}'
+          docker rm -f demo
+
+      - name: Log in to the GitHub image registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}          # GitHub creates this by itself
+
+      - name: Store the Docker image
+        run: docker push --all-tags "$IMAGE"
+
+      - name: Create the release (our model registry)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" models/model.joblib models/metrics.json \
+            --title "Titanic model $GITHUB_REF_NAME" \
+            --notes "$(cat models/metrics.json)"

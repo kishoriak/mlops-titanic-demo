@@ -1,0 +1,43 @@
+name: 3 - Batch prediction
+
+on:
+  workflow_dispatch:                   # by hand
+    inputs:
+      file:
+        description: "File with the passengers"
+        type: choice
+        options: [data/new_normal.csv, data/new_drift.csv]
+  # schedule:                          # remove the # to run it every day
+  #   - cron: "23 5 * * *"             # 05:23 every day, UTC time
+
+permissions:
+  contents: read
+
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Get the newest model from the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models
+          gh release download --pattern "model.joblib" --dir models
+
+      - name: Predict all passengers
+        env:
+          FILE: ${{ inputs.file || 'data/new_normal.csv' }}
+        run: python src/batch_predict.py "$FILE"
+
+      - name: Save the answers
+        uses: actions/upload-artifact@v7
+        with:
+          name: predictions
+          path: predictions/

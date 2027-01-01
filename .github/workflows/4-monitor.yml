@@ -1,0 +1,55 @@
+name: 4 - Monitoring (drift)
+
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "File with the new passengers"
+        type: choice
+        options: [data/new_normal.csv, data/new_drift.csv]
+  # schedule:                          # remove the # to run it every Monday
+  #   - cron: "47 5 * * 1"             # Monday 05:47, UTC time
+
+permissions:
+  contents: read
+  issues: write                        # needed to create an issue
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Get the newest model from the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models
+          gh release download --pattern "model.joblib" --dir models
+
+      - name: Compare the new data with the training data
+        id: check                      # a name, so that we can use the result below
+        env:
+          FILE: ${{ inputs.file || 'data/new_normal.csv' }}
+        run: |
+          python src/monitor.py "$FILE"
+          cat reports/drift_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the report
+        uses: actions/upload-artifact@v7
+        with:
+          name: drift-report
+          path: reports/
+
+      - name: Create an issue if there is drift
+        if: steps.check.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "Drift found in the Titanic data" \
+            --body-file reports/drift_report.md

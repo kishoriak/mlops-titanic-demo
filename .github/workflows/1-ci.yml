@@ -1,0 +1,53 @@
+name: 1 - CI (test, train, check)
+
+on:                                    # WHEN does it run?
+  push:
+    branches: [main]                   # after each push to main
+  pull_request:                        # for each pull request
+  workflow_dispatch:                   # by hand, with a button
+
+permissions:
+  contents: read                       # this workflow may only read
+
+jobs:
+  train-and-test:
+    runs-on: ubuntu-latest             # a fresh Linux computer from GitHub
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip                   # keep the packages, so the next run is faster
+
+      - name: Install the packages
+        run: pip install -r requirements.txt
+
+      - name: Test the data
+        run: pytest tests/test_data.py -v
+
+      - name: Train the model
+        run: python src/train.py
+
+      - name: Test the model and the web service
+        run: pytest tests/test_model.py -v
+
+      - name: Quality gate
+        run: python src/check_quality.py
+
+      - name: Show the metrics on the summary page
+        if: always()                   # also if a step before has failed
+        run: |
+          echo "## Metrics of this model" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat models/metrics.json >> "$GITHUB_STEP_SUMMARY"
+          echo '' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the model as an artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: model
+          path: models/
